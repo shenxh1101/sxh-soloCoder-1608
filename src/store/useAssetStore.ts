@@ -7,6 +7,7 @@ import {
 } from '../data/mockData'
 import { getStorage, setStorage } from '../utils/storage'
 import { generateId } from '../utils/format'
+import { useTimelineStore } from './useTimelineStore'
 
 interface AssetState {
   assets: Asset[]
@@ -14,10 +15,10 @@ interface AssetState {
   categories: Category[]
   users: User[]
   initData: () => void
-  addAsset: (data: AssetFormData) => Asset
-  updateAsset: (id: string, data: Partial<AssetFormData>) => void
+  addAsset: (data: AssetFormData, operatorId?: string, operatorName?: string) => Asset
+  updateAsset: (id: string, data: Partial<AssetFormData>, operatorId?: string, operatorName?: string) => void
   deleteAsset: (id: string) => void
-  updateAssetStatus: (id: string, status: Asset['status']) => void
+  updateAssetStatus: (id: string, status: Asset['status'], operatorId?: string, operatorName?: string, detail?: string) => void
   getAssetById: (id: string) => Asset | undefined
   getAssetsInStock: () => Asset[]
   getAssetsByDepartment: (deptId: string) => Asset[]
@@ -35,6 +36,7 @@ interface AssetState {
     inUseCount: number
     repairingCount: number
     scrappedCount: number
+    reservedCount: number
   }
 }
 
@@ -63,7 +65,7 @@ export const useAssetStore = create<AssetState>((set, get) => ({
     if (!storedUsers) setStorage('users', mockUsers)
   },
 
-  addAsset: (data) => {
+  addAsset: (data, operatorId, operatorName) => {
     const now = new Date().toISOString()
     const newAsset: Asset = {
       ...data,
@@ -75,15 +77,53 @@ export const useAssetStore = create<AssetState>((set, get) => ({
     const assets = [...get().assets, newAsset]
     set({ assets })
     setStorage('assets', assets)
+
+    if (operatorId && operatorName) {
+      useTimelineStore.getState().addEvent({
+        assetId: newAsset.id,
+        type: 'REGISTER',
+        operatorId,
+        operatorName,
+        time: now,
+        detail: `登记资产「${newAsset.name}」(${newAsset.code})`
+      })
+    }
+
     return newAsset
   },
 
-  updateAsset: (id, data) => {
+  updateAsset: (id, data, operatorId, operatorName) => {
+    const oldAsset = get().assets.find(a => a.id === id)
+    const now = new Date().toISOString()
     const assets = get().assets.map(a =>
-      a.id === id ? { ...a, ...data, updatedAt: new Date().toISOString() } : a
+      a.id === id ? { ...a, ...data, updatedAt: now } : a
     )
     set({ assets })
     setStorage('assets', assets)
+
+    if (operatorId && operatorName && oldAsset) {
+      const changedFields: string[] = []
+      const fieldLabels: Record<string, string> = {
+        name: '名称', code: '编号', purchaseDate: '购买日期', price: '价格',
+        location: '存放地点', departmentId: '部门', categoryId: '类别',
+        custodian: '保管人', specModel: '规格型号', description: '描述'
+      }
+      Object.keys(data).forEach(key => {
+        if (data[key as keyof typeof data] !== oldAsset[key as keyof typeof oldAsset]) {
+          changedFields.push(fieldLabels[key] || key)
+        }
+      })
+      if (changedFields.length > 0) {
+        useTimelineStore.getState().addEvent({
+          assetId: id,
+          type: 'EDIT',
+          operatorId,
+          operatorName,
+          time: now,
+          detail: `修改了${changedFields.join('、')}`
+        })
+      }
+    }
   },
 
   deleteAsset: (id) => {
@@ -92,12 +132,30 @@ export const useAssetStore = create<AssetState>((set, get) => ({
     setStorage('assets', assets)
   },
 
-  updateAssetStatus: (id, status) => {
+  updateAssetStatus: (id, status, operatorId, operatorName, detail) => {
+    const now = new Date().toISOString()
     const assets = get().assets.map(a =>
-      a.id === id ? { ...a, status, updatedAt: new Date().toISOString() } : a
+      a.id === id ? { ...a, status, updatedAt: now } : a
     )
     set({ assets })
     setStorage('assets', assets)
+
+    if (operatorId && operatorName) {
+      const asset = assets.find(a => a.id === id)
+      const statusText: Record<string, string> = {
+        IN_STOCK: '在库', IN_USE: '使用中', REPAIRING: '维修中',
+        SCRAPPED: '已报废', RESERVED: '已预留'
+      }
+      useTimelineStore.getState().addEvent({
+        assetId: id,
+        type: 'STATUS_CHANGE',
+        operatorId,
+        operatorName,
+        time: now,
+        detail: detail || `资产状态变更为「${statusText[status] || status}」`,
+        relatedId: asset?.currentRequisitionId
+      })
+    }
   },
 
   getAssetById: (id) => get().assets.find(a => a.id === id),
@@ -133,7 +191,8 @@ export const useAssetStore = create<AssetState>((set, get) => ({
       inStockCount: assets.filter(a => a.status === 'IN_STOCK').length,
       inUseCount: assets.filter(a => a.status === 'IN_USE').length,
       repairingCount: assets.filter(a => a.status === 'REPAIRING').length,
-      scrappedCount: assets.filter(a => a.status === 'SCRAPPED').length
+      scrappedCount: assets.filter(a => a.status === 'SCRAPPED').length,
+      reservedCount: assets.filter(a => a.status === 'RESERVED').length
     }
   }
 }))

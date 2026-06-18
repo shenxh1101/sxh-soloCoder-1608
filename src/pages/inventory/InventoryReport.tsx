@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import ReactECharts from 'echarts-for-react'
 import {
   ArrowLeft, FileBarChart, Download, Users, Calendar,
-  Package, TrendingUp, TrendingDown, AlertTriangle, CheckCircle2
+  Package, TrendingUp, TrendingDown, AlertTriangle, CheckCircle2, Clock
 } from 'lucide-react'
 import { useInventoryStore } from '../../store/useInventoryStore'
 import { useAssetStore } from '../../store/useAssetStore'
@@ -149,6 +149,7 @@ export default function InventoryReport() {
   const checkedItems = enrichedItems.filter(i => i.status === 'CHECKED')
   const surplusChecked = checkedItems.filter(i => (i.actualQuantity ?? 0) > i.bookQuantity)
   const deficitChecked = checkedItems.filter(i => (i.actualQuantity ?? 0) < i.bookQuantity)
+  const pendingItemsList = enrichedItems.filter(i => i.status === 'PENDING')
 
   return (
     <div className="space-y-5">
@@ -358,6 +359,51 @@ export default function InventoryReport() {
                     </tr>
                   )
                 })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {pendingItemsList.length > 0 && (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-100/80 overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 bg-gradient-to-r from-amber-50/50 to-transparent">
+            <h3 className="text-sm font-semibold text-amber-700 flex items-center gap-2">
+              <Clock size={16} className="text-amber-600" />
+              待盘项目（{pendingItemsList.length}项）
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-amber-50/30 border-b border-amber-100/60">
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-amber-700">资产信息</th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-amber-700">部门/类别</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-amber-700">账面数量</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-amber-700">实盘数量</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-amber-700">状态</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-amber-50">
+                {pendingItemsList.map(item => (
+                  <tr key={item.id} className="hover:bg-amber-50/30 transition-colors">
+                    <td className="px-5 py-3">
+                      <div className="text-sm font-medium text-slate-700">{item.asset?.name || '-'}</div>
+                      <div className="text-[11px] text-slate-400 font-mono">{item.asset?.code}</div>
+                    </td>
+                    <td className="px-5 py-3">
+                      <div className="text-xs space-y-0.5">
+                        <div>{deptMap.get(item.asset?.departmentId || '')}</div>
+                        <div className="text-slate-400">{catMap.get(item.asset?.categoryId || '')}</div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3 text-center text-sm text-slate-600 tabular-nums">{item.bookQuantity}</td>
+                    <td className="px-5 py-3 text-center text-sm text-slate-400">未录入</td>
+                    <td className="px-5 py-3 text-center">
+                      <StatusBadge variant="warning">待盘</StatusBadge>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

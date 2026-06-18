@@ -7,6 +7,7 @@ import {
 import StatusBadge from '../../components/StatusBadge'
 import Modal from '../../components/Modal'
 import { useAssetStore } from '../../store/useAssetStore'
+import { useRequisitionStore } from '../../store/useRequisitionStore'
 import { useSystemStore } from '../../store/useSystemStore'
 import { exportAssetsToExcel } from '../../utils/export'
 import { formatCurrency, formatDate, getAssetStatusColor, getAssetStatusText } from '../../utils/format'
@@ -19,7 +20,9 @@ export default function AssetList() {
   const assets = useAssetStore(s => s.assets)
   const departments = useAssetStore(s => s.departments)
   const categories = useAssetStore(s => s.categories)
+  const users = useAssetStore(s => s.users)
   const deleteAsset = useAssetStore(s => s.deleteAsset)
+  const requisitions = useRequisitionStore(s => s.requisitions)
   const currentRole = useSystemStore(s => s.currentRole)
 
   const [keyword, setKeyword] = useState('')
@@ -58,7 +61,7 @@ export default function AssetList() {
   const catMap = useMemo(() => new Map<string, string>(categories.map(c => [c.id, c.name])), [categories])
 
   const handleExport = () => {
-    exportAssetsToExcel(filtered, departments, categories, `资产台账_${new Date().toLocaleDateString('zh-CN')}.xlsx`)
+    exportAssetsToExcel(filtered, departments, categories, requisitions, users, `资产台账_${new Date().toLocaleDateString('zh-CN')}.xlsx`)
   }
 
   const handleDelete = () => {
@@ -122,6 +125,7 @@ export default function AssetList() {
               {[
                 { value: '', label: '全部' },
                 { value: 'IN_STOCK', label: '在库' },
+                { value: 'RESERVED', label: '已预留' },
                 { value: 'IN_USE', label: '使用中' },
                 { value: 'REPAIRING', label: '维修中' },
                 { value: 'SCRAPPED', label: '已报废' }

@@ -4,11 +4,12 @@ import { mockRequisitions } from '../data/mockData'
 import { getStorage, setStorage } from '../utils/storage'
 import { generateId } from '../utils/format'
 import { useAssetStore } from './useAssetStore'
+import { useTimelineStore } from './useTimelineStore'
 
 interface RequisitionState {
   requisitions: Requisition[]
   initData: () => void
-  addRequisition: (data: RequisitionFormData, applicantId: string) => Requisition
+  addRequisition: (data: RequisitionFormData, applicantId: string) => Requisition | null
   approveRequisition: (id: string, approverId: string) => void
   rejectRequisition: (id: string, approverId: string, reason: string) => void
   returnRequisition: (id: string, remark: string) => void
@@ -34,6 +35,22 @@ export const useRequisitionStore = create<RequisitionState>((set, get) => ({
   },
 
   addRequisition: (data, applicantId) => {
+    const { assets, users } = useAssetStore.getState()
+    const asset = assets.find(a => a.id === data.assetId)
+    if (!asset) return null
+
+    if (asset.status !== 'IN_STOCK') return null
+
+    const pendingForAsset = get().requisitions.some(
+      r => r.assetId === data.assetId && r.status === 'PENDING'
+    )
+    if (pendingForAsset) return null
+
+    const approvedForAsset = get().requisitions.some(
+      r => r.assetId === data.assetId && r.status === 'APPROVED'
+    )
+    if (approvedForAsset) return null
+
     const now = new Date().toISOString()
     const newReq: Requisition = {
       ...data,
@@ -45,40 +62,129 @@ export const useRequisitionStore = create<RequisitionState>((set, get) => ({
     const requisitions = [...get().requisitions, newReq]
     set({ requisitions })
     setStorage('requisitions', requisitions)
+
+    const assetStore = useAssetStore.getState()
+    assetStore.updateAssetStatus(
+      data.assetId,
+      'RESERVED',
+      applicantId,
+      users.find(u => u.id === applicantId)?.name || '',
+      `资产被预留，等待领用审批（申请单：${newReq.id}）`
+    )
+
+    const updatedAssets = useAssetStore.getState().assets.map(a =>
+      a.id === data.assetId ? { ...a, currentRequisitionId: newReq.id } : a
+    )
+    useAssetStore.setState({ assets: updatedAssets })
+    setStorage('assets', updatedAssets)
+
+    const applicant = users.find(u => u.id === applicantId)
+    useTimelineStore.getState().addEvent({
+      assetId: data.assetId,
+      type: 'APPLY',
+      operatorId: applicantId,
+      operatorName: applicant?.name || '',
+      time: now,
+      detail: `提交领用申请（用途：${data.purpose}）`,
+      relatedId: newReq.id
+    })
+
     return newReq
   },
 
   approveRequisition: (id, approverId) => {
+    const { users } = useAssetStore.getState()
+    const req = get().requisitions.find(r => r.id === id)
+    if (!req) return
+
+    const now = new Date().toISOString()
     const requisitions = get().requisitions.map(r =>
       r.id === id
-        ? { ...r, status: 'APPROVED' as const, approverId, approveTime: new Date().toISOString() }
+        ? { ...r, status: 'APPROVED' as const, approverId, approveTime: now }
         : r
     )
     set({ requisitions })
     setStorage('requisitions', requisitions)
-    const req = get().requisitions.find(r => r.id === id)
-    if (req) {
-      useAssetStore.getState().updateAssetStatus(req.assetId, 'IN_USE')
-    }
+
+    const assetStore = useAssetStore.getState()
+    const approver = users.find(u => u.id === approverId)
+    const applicant = users.find(u => u.id === req.applicantId)
+
+    assetStore.updateAssetStatus(
+      req.assetId,
+      'IN_USE',
+      approverId,
+      approver?.name || '',
+      `领用审批通过，领用人：${applicant?.name || ''}`
+    )
+
+    useTimelineStore.getState().addEvent({
+      assetId: req.assetId,
+      type: 'APPROVE',
+      operatorId: approverId,
+      operatorName: approver?.name || '',
+      time: now,
+      detail: `审批通过领用申请，领用人：${applicant?.name || ''}`,
+      relatedId: id
+    })
   },
 
   rejectRequisition: (id, approverId, reason) => {
+    const { users, assets } = useAssetStore.getState()
+    const req = get().requisitions.find(r => r.id === id)
+    if (!req) return
+
+    const now = new Date().toISOString()
     const requisitions = get().requisitions.map(r =>
       r.id === id
         ? {
             ...r,
             status: 'REJECTED' as const,
             approverId,
-            approveTime: new Date().toISOString(),
+            approveTime: now,
             rejectReason: reason
           }
         : r
     )
     set({ requisitions })
     setStorage('requisitions', requisitions)
+
+    const assetStore = useAssetStore.getState()
+    const approver = users.find(u => u.id === approverId)
+
+    const currentAsset = assetStore.assets.find(a => a.id === req.assetId)
+    if (currentAsset && currentAsset.status === 'RESERVED') {
+      assetStore.updateAssetStatus(
+        req.assetId,
+        'IN_STOCK',
+        approverId,
+        approver?.name || '',
+        `领用申请被驳回，资产恢复在库（原因：${reason}）`
+      )
+
+      const updatedAssets = assetStore.assets.map(a =>
+        a.id === req.assetId ? { ...a, currentRequisitionId: undefined } : a
+      )
+      useAssetStore.setState({ assets: updatedAssets })
+      setStorage('assets', updatedAssets)
+    }
+
+    useTimelineStore.getState().addEvent({
+      assetId: req.assetId,
+      type: 'REJECT',
+      operatorId: approverId,
+      operatorName: approver?.name || '',
+      time: now,
+      detail: `领用申请被驳回（原因：${reason}）`,
+      relatedId: id
+    })
   },
 
   returnRequisition: (id, remark) => {
+    const { users } = useAssetStore.getState()
+    const req = get().requisitions.find(r => r.id === id)
+    if (!req) return
+
     const now = new Date().toISOString()
     const requisitions = get().requisitions.map(r =>
       r.id === id
@@ -87,10 +193,33 @@ export const useRequisitionStore = create<RequisitionState>((set, get) => ({
     )
     set({ requisitions })
     setStorage('requisitions', requisitions)
-    const req = get().requisitions.find(r => r.id === id)
-    if (req) {
-      useAssetStore.getState().updateAssetStatus(req.assetId, 'IN_STOCK')
-    }
+
+    const assetStore = useAssetStore.getState()
+    const applicant = users.find(u => u.id === req.applicantId)
+
+    assetStore.updateAssetStatus(
+      req.assetId,
+      'IN_STOCK',
+      req.applicantId,
+      applicant?.name || '',
+      `资产归还${remark ? '（' + remark + '）' : ''}`
+    )
+
+    const updatedAssets = useAssetStore.getState().assets.map(a =>
+      a.id === req.assetId ? { ...a, currentRequisitionId: undefined } : a
+    )
+    useAssetStore.setState({ assets: updatedAssets })
+    setStorage('assets', updatedAssets)
+
+    useTimelineStore.getState().addEvent({
+      assetId: req.assetId,
+      type: 'RETURN',
+      operatorId: req.applicantId,
+      operatorName: applicant?.name || '',
+      time: now,
+      detail: `资产归还${remark ? '，备注：' + remark : ''}`,
+      relatedId: id
+    })
   },
 
   getRequisitionsByApplicant: (applicantId) =>

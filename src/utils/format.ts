@@ -33,7 +33,8 @@ export const getAssetStatusText = (status: string): string => {
     IN_STOCK: '在库',
     IN_USE: '使用中',
     REPAIRING: '维修中',
-    SCRAPPED: '已报废'
+    SCRAPPED: '已报废',
+    RESERVED: '已预留'
   }
   return map[status] || status
 }
@@ -43,7 +44,8 @@ export const getAssetStatusColor = (status: string): string => {
     IN_STOCK: 'bg-emerald-100 text-emerald-700 border-emerald-200',
     IN_USE: 'bg-blue-100 text-blue-700 border-blue-200',
     REPAIRING: 'bg-amber-100 text-amber-700 border-amber-200',
-    SCRAPPED: 'bg-gray-100 text-gray-600 border-gray-200'
+    SCRAPPED: 'bg-gray-100 text-gray-600 border-gray-200',
+    RESERVED: 'bg-violet-100 text-violet-700 border-violet-200'
   }
   return map[status] || 'bg-gray-100 text-gray-600'
 }

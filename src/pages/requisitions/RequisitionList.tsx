@@ -80,7 +80,11 @@ export default function RequisitionList() {
     if (!reqForm.assetId) { setSubmitError('请选择要领用的资产'); return }
     if (!reqForm.purpose.trim()) { setSubmitError('请填写领用用途'); return }
     if (!reqForm.expectedReturnDate) { setSubmitError('请选择预计归还日期'); return }
-    addRequisition(reqForm, currentUserId)
+    const result = addRequisition(reqForm, currentUserId)
+    if (!result) {
+      setSubmitError('该资产已被其他人申请或当前不可领用，请选择其他资产')
+      return
+    }
     setShowReqModal(false)
     setReqForm({ assetId: '', purpose: '', expectedReturnDate: '' })
   }

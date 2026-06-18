@@ -4,6 +4,7 @@ import { getStorage, setStorage } from '../utils/storage'
 import { useAssetStore } from './useAssetStore'
 import { useRequisitionStore } from './useRequisitionStore'
 import { useInventoryStore } from './useInventoryStore'
+import { useTimelineStore } from './useTimelineStore'
 
 interface SystemState {
   currentUserId: string
@@ -24,6 +25,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     useAssetStore.getState().initData()
     useRequisitionStore.getState().initData()
     useInventoryStore.getState().initData()
+    useTimelineStore.getState().initData()
   },
 
   setCurrentUser: (userId) => {

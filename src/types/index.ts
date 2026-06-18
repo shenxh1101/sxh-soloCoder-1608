@@ -1,10 +1,21 @@
-export type AssetStatus = 'IN_STOCK' | 'IN_USE' | 'REPAIRING' | 'SCRAPPED'
+export type AssetStatus = 'IN_STOCK' | 'IN_USE' | 'REPAIRING' | 'SCRAPPED' | 'RESERVED'
 
 export type RequisitionStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETURNED'
 
 export type InventoryStatus = 'DRAFT' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
 
 export type UserRole = 'EMPLOYEE' | 'MANAGER' | 'ADMIN' | 'SYSTEM_ADMIN'
+
+export interface TimelineEvent {
+  id: string
+  assetId: string
+  type: 'REGISTER' | 'EDIT' | 'APPLY' | 'APPROVE' | 'REJECT' | 'RETURN' | 'INVENTORY_DIFF' | 'STATUS_CHANGE'
+  operatorId: string
+  operatorName: string
+  time: string
+  detail: string
+  relatedId?: string
+}
 
 export interface Department {
   id: string
@@ -42,6 +53,7 @@ export interface Asset {
   description: string
   createdAt: string
   updatedAt: string
+  currentRequisitionId?: string
 }
 
 export interface Requisition {

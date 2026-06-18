@@ -2,17 +2,35 @@ import { useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
   Package, Users, Tags, TrendingUp, BarChart3,
-  PieChart, ListOrdered
+  PieChart, ListOrdered, Calendar, Download
 } from 'lucide-react'
 import StatCard from '../components/StatCard'
 import { useAssetStore } from '../store/useAssetStore'
+import { useRequisitionStore } from '../store/useRequisitionStore'
 import { formatCurrency } from '../utils/format'
+import { exportTrendSummaryToExcel } from '../utils/export'
 
 export default function Statistics() {
-  const { assets, departments, categories, getStatistics } = useAssetStore()
+  const { assets, departments, categories } = useAssetStore()
+  const rawAssets = useAssetStore(s => s.assets)
+  const requisitions = useRequisitionStore(s => s.requisitions)
   const [activeTab, setActiveTab] = useState<'department' | 'category'>('department')
+  const [trendFilter, setTrendFilter] = useState<'all' | 'department' | 'category'>('all')
+  const [trendValue, setTrendValue] = useState<string>('all')
 
-  const stats = getStatistics()
+  const stats = useMemo(() => {
+    const a = rawAssets
+    return {
+      totalCount: a.length,
+      totalValue: a.reduce((sum, x) => sum + x.price, 0),
+      inStockCount: a.filter(x => x.status === 'IN_STOCK').length,
+      inUseCount: a.filter(x => x.status === 'IN_USE').length,
+      repairingCount: a.filter(x => x.status === 'REPAIRING').length,
+      scrappedCount: a.filter(x => x.status === 'SCRAPPED').length,
+      reservedCount: a.filter(x => x.status === 'RESERVED').length
+    }
+  }, [rawAssets])
+
   const deptMap = useMemo(() => new Map(departments.map(d => [d.id, d.name])), [departments])
 
   const deptStats = useMemo(() => {
@@ -44,6 +62,166 @@ export default function Statistics() {
   }, [assets, categories])
 
   const currentStats = activeTab === 'department' ? deptStats : catStats
+
+  const monthLabels = useMemo(() => {
+    const labels: string[] = []
+    const now = new Date()
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
+      labels.push(`${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`)
+    }
+    return labels
+  }, [])
+
+  const filteredAssets = useMemo(() => {
+    let result = assets
+    if (trendFilter === 'department' && trendValue !== 'all') {
+      result = result.filter(a => a.departmentId === trendValue)
+    } else if (trendFilter === 'category' && trendValue !== 'all') {
+      result = result.filter(a => a.categoryId === trendValue)
+    }
+    return result
+  }, [assets, trendFilter, trendValue])
+
+  const trendData = useMemo(() => {
+    const newCountArr = new Array(12).fill(0)
+    const newValueArr = new Array(12).fill(0)
+    const reqCountArr = new Array(12).fill(0)
+
+    filteredAssets.forEach(a => {
+      const d = new Date(a.createdAt)
+      const key = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`
+      const idx = monthLabels.indexOf(key)
+      if (idx >= 0) {
+        newCountArr[idx]++
+        newValueArr[idx] += a.price
+      }
+    })
+
+    const approvedReqs = requisitions.filter(r => r.status === 'APPROVED' && r.approveTime)
+    approvedReqs.forEach(r => {
+      const asset = assets.find(a => a.id === r.assetId)
+      if (trendFilter === 'department' && trendValue !== 'all' && asset?.departmentId !== trendValue) return
+      if (trendFilter === 'category' && trendValue !== 'all' && asset?.categoryId !== trendValue) return
+      const d = new Date(r.approveTime!)
+      const key = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`
+      const idx = monthLabels.indexOf(key)
+      if (idx >= 0) {
+        reqCountArr[idx]++
+      }
+    })
+
+    return { newCountArr, newValueArr, reqCountArr }
+  }, [filteredAssets, requisitions, assets, trendFilter, trendValue, monthLabels])
+
+  const trendOption = useMemo(() => ({
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      formatter: (params: any[]) => {
+        let html = `<div style="font-weight:600;margin-bottom:4px">${params[0].axisValue}</div>`
+        params.forEach((p: any) => {
+          const unit = p.seriesName === '新增价值' ? '元' : '项'
+          const val = p.seriesName === '新增价值' ? formatCurrency(p.value) : p.value
+          html += `<div style="display:flex;align-items:center;gap:6px;margin:2px 0">
+            ${p.marker}<span>${p.seriesName}：</span><span style="font-weight:600">${val}${unit}</span></div>`
+        })
+        return html
+      }
+    },
+    legend: {
+      top: 0,
+      textStyle: { fontSize: 11, color: '#64748b' },
+      itemWidth: 14,
+      itemHeight: 8,
+      itemGap: 20
+    },
+    grid: { left: '3%', right: '4%', bottom: '3%', top: '14%', containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: monthLabels,
+      axisLabel: { color: '#64748b', fontSize: 11 },
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisTick: { show: false }
+    },
+    yAxis: [
+      {
+        type: 'value',
+        name: '数量(项)',
+        nameTextStyle: { color: '#94a3b8', fontSize: 10 },
+        axisLabel: { color: '#94a3b8', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } }
+      },
+      {
+        type: 'value',
+        name: '价值(元)',
+        nameTextStyle: { color: '#94a3b8', fontSize: 10 },
+        axisLabel: {
+          color: '#94a3b8',
+          fontSize: 10,
+          formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(0)}万` : String(v)
+        },
+        splitLine: { show: false }
+      }
+    ],
+    series: [
+      {
+        name: '新增数量',
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        itemStyle: { color: '#3b82f6' },
+        lineStyle: { width: 2.5 },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(59,130,246,0.15)' },
+              { offset: 1, color: 'rgba(59,130,246,0.01)' }
+            ]
+          }
+        },
+        data: trendData.newCountArr
+      },
+      {
+        name: '领用数量',
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        itemStyle: { color: '#10b981' },
+        lineStyle: { width: 2.5 },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(16,185,129,0.15)' },
+              { offset: 1, color: 'rgba(16,185,129,0.01)' }
+            ]
+          }
+        },
+        data: trendData.reqCountArr
+      },
+      {
+        name: '新增价值',
+        type: 'bar',
+        yAxisIndex: 1,
+        barWidth: '28%',
+        itemStyle: {
+          borderRadius: [4, 4, 0, 0],
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: '#f59e0b' },
+              { offset: 1, color: '#fbbf24' }
+            ]
+          }
+        },
+        data: trendData.newValueArr
+      }
+    ]
+  }), [monthLabels, trendData])
 
   const pieOption = useMemo(() => ({
     tooltip: { trigger: 'item', formatter: (p: any) => `${p.name}<br/>数量：${p.value}项<br/>占比：${p.percent}%` },
@@ -122,7 +300,7 @@ export default function Statistics() {
   const statusChartOption = useMemo(() => ({
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
     legend: { orient: 'vertical', left: 0, top: 'center', textStyle: { fontSize: 11, color: '#64748b' } },
-    color: ['#10b981', '#3b82f6', '#f59e0b', '#64748b'],
+    color: ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#64748b'],
     series: [{
       type: 'pie',
       radius: '65%',
@@ -134,6 +312,7 @@ export default function Statistics() {
       data: [
         { name: '在库', value: stats.inStockCount },
         { name: '使用中', value: stats.inUseCount },
+        { name: '已预留', value: stats.reservedCount },
         { name: '维修中', value: stats.repairingCount },
         { name: '已报废', value: stats.scrappedCount }
       ].filter(d => d.value > 0)
@@ -149,6 +328,15 @@ export default function Statistics() {
         deptName: deptMap.get(a.departmentId) || '-'
       }))
   }, [assets, deptMap])
+
+  const handleExportTrend = () => {
+    exportTrendSummaryToExcel(monthLabels, trendData, {
+      trendFilter,
+      trendValue,
+      departments,
+      categories
+    })
+  }
 
   return (
     <div className="space-y-5">
@@ -269,6 +457,75 @@ export default function Statistics() {
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100/80">
+        <div className="flex items-center justify-between mb-5">
+          <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
+            <Calendar size={18} className="text-blue-600" />
+            月度新增与领用趋势
+          </h3>
+          <div className="flex items-center gap-3">
+            <div className="flex gap-1 bg-slate-50 rounded-xl p-1">
+              <button
+                onClick={() => { setTrendFilter('all'); setTrendValue('all') }}
+                className={`px-3 py-1.5 text-xs rounded-lg font-medium transition-all ${
+                  trendFilter === 'all' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                全部
+              </button>
+              <button
+                onClick={() => { setTrendFilter('department'); setTrendValue('all') }}
+                className={`px-3 py-1.5 text-xs rounded-lg font-medium transition-all ${
+                  trendFilter === 'department' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                按部门
+              </button>
+              <button
+                onClick={() => { setTrendFilter('category'); setTrendValue('all') }}
+                className={`px-3 py-1.5 text-xs rounded-lg font-medium transition-all ${
+                  trendFilter === 'category' ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                按类别
+              </button>
+            </div>
+            {trendFilter === 'department' && (
+              <select
+                value={trendValue}
+                onChange={e => setTrendValue(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+              >
+                <option value="all">全部部门</option>
+                {departments.map(d => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            )}
+            {trendFilter === 'category' && (
+              <select
+                value={trendValue}
+                onChange={e => setTrendValue(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+              >
+                <option value="all">全部类别</option>
+                {categories.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            )}
+            <button
+              onClick={handleExportTrend}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+            >
+              <Download size={14} />
+              导出汇总
+            </button>
+          </div>
+        </div>
+        <ReactECharts option={trendOption} style={{ height: 360 }} />
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100/80 overflow-hidden">

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useInventoryStore } from '../../store/useInventoryStore'
 import { useAssetStore } from '../../store/useAssetStore'
+import { useSystemStore } from '../../store/useSystemStore'
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/format'
 import StatusBadge from '../../components/StatusBadge'
 
@@ -126,9 +127,15 @@ export default function InventoryDetail() {
 
   const handleComplete = () => {
     if (stats.pending > 0) {
-      if (!confirm(`还有 ${stats.pending} 项未盘点，确定完成吗？`)) return
+      alert(`还有 ${stats.pending} 项未录入实盘数量，请先完成所有盘点项的录入后再完成盘点`)
+      return
     }
-    completeTask(task.id)
+    if (!confirm('所有盘点项已录入完毕，确认完成盘点？')) return
+    const currentUserObj = users.find(u => u.id === useSystemStore.getState().currentUserId)
+    const success = completeTask(task.id, currentUserObj?.id, currentUserObj?.name)
+    if (!success) {
+      alert('完成失败，请确保所有盘点项已录入')
+    }
   }
 
   const invVariantMap: Record<string, 'neutral' | 'info' | 'success' | 'danger'> = {

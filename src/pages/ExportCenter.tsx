@@ -71,7 +71,7 @@ export default function ExportCenter() {
   const handleExportAssets = async () => {
     if (assetPreview.length === 0) return
     setExporting(true)
-    await exportAssetsToExcel(assetPreview, departments, categories, `资产台账_${new Date().toLocaleDateString('zh-CN')}.xlsx`)
+    await exportAssetsToExcel(assetPreview, departments, categories, requisitions, users, `资产台账_${new Date().toLocaleDateString('zh-CN')}.xlsx`)
     setExporting(false)
   }
 
@@ -162,6 +162,7 @@ export default function ExportCenter() {
                   className="px-3 py-2.5 text-sm rounded-xl border border-slate-200 bg-white focus:border-blue-400 focus:ring-2 focus:ring-blue-100 outline-none">
                   <option value="">全部状态</option>
                   <option value="IN_STOCK">在库</option>
+                  <option value="RESERVED">已预留</option>
                   <option value="IN_USE">使用中</option>
                   <option value="REPAIRING">维修中</option>
                   <option value="SCRAPPED">已报废</option>
@@ -204,8 +205,8 @@ export default function ExportCenter() {
                   departments.find(d => d.id === a.departmentId)?.name || '-',
                   formatCurrency(a.price),
                   { type: 'badge',
-                    text: a.status === 'IN_STOCK' ? '在库' : a.status === 'IN_USE' ? '使用中' : a.status === 'REPAIRING' ? '维修中' : '已报废',
-                    variant: a.status === 'IN_STOCK' ? 'success' : a.status === 'IN_USE' ? 'info' : a.status === 'REPAIRING' ? 'warning' : 'neutral' as const }
+                    text: a.status === 'IN_STOCK' ? '在库' : a.status === 'RESERVED' ? '已预留' : a.status === 'IN_USE' ? '使用中' : a.status === 'REPAIRING' ? '维修中' : '已报废',
+                    variant: a.status === 'IN_STOCK' ? 'success' : a.status === 'RESERVED' ? 'neutral' : a.status === 'IN_USE' ? 'info' : a.status === 'REPAIRING' ? 'warning' : 'neutral' as const }
                 ]))}
                 total={assetPreview.length}
               />

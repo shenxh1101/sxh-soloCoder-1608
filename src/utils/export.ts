@@ -9,6 +9,8 @@ export const exportAssetsToExcel = async (
   assets: Asset[],
   departments: Department[],
   categories: Category[],
+  requisitions?: Requisition[],
+  users?: User[],
   filename: string = '固定资产台账.xlsx'
 ) => {
   const workbook = new ExcelJS.Workbook()
@@ -26,6 +28,7 @@ export const exportAssetsToExcel = async (
     { header: '购买日期', key: 'purchaseDate', width: 15 },
     { header: '价格(元)', key: 'price', width: 15 },
     { header: '状态', key: 'status', width: 12 },
+    { header: '领用人', key: 'currentUser', width: 12 },
     { header: '备注', key: 'description', width: 30 }
   ]
 
@@ -35,6 +38,16 @@ export const exportAssetsToExcel = async (
 
   const deptMap = new Map(departments.map(d => [d.id, d.name]))
   const catMap = new Map(categories.map(c => [c.id, c.name]))
+
+  const currentUserMap = new Map<string, string>()
+  if (requisitions && users) {
+    requisitions.forEach(r => {
+      if (r.status === 'APPROVED' && !currentUserMap.has(r.assetId)) {
+        const user = users.find(u => u.id === r.applicantId)
+        currentUserMap.set(r.assetId, user?.name || '-')
+      }
+    })
+  }
 
   assets.forEach((asset, index) => {
     worksheet.addRow({
@@ -49,6 +62,7 @@ export const exportAssetsToExcel = async (
       purchaseDate: formatDate(asset.purchaseDate),
       price: asset.price,
       status: getAssetStatusText(asset.status),
+      currentUser: asset.status === 'IN_USE' || asset.status === 'RESERVED' ? (currentUserMap.get(asset.id) || '-') : '-',
       description: asset.description
     })
   })
@@ -170,7 +184,8 @@ export const exportInventoryToExcel = async (
 
   items.forEach((item, index) => {
     const asset = item.asset
-    const diff = (item.actualQuantity || 0) - item.bookQuantity
+    const isPending = item.status === 'PENDING'
+    const diff = isPending ? 0 : (item.actualQuantity || 0) - item.bookQuantity
     const price = asset?.price || 0
     detailSheet.addRow({
       index: index + 1,
@@ -179,10 +194,10 @@ export const exportInventoryToExcel = async (
       specModel: asset?.specModel || '-',
       location: asset?.location || '-',
       bookQty: item.bookQuantity,
-      actualQty: item.actualQuantity ?? '-',
-      diff: diff === 0 ? '-' : (diff > 0 ? `+${diff}` : diff),
+      actualQty: isPending ? '未录入' : (item.actualQuantity ?? '-'),
+      diff: isPending ? '待盘' : (diff === 0 ? '-' : (diff > 0 ? `+${diff}` : diff)),
       price: price,
-      diffAmount: diff * price,
+      diffAmount: isPending ? '-' : diff * price,
       reason: item.differenceReason || '-',
       status: item.status === 'CHECKED' ? '已盘点' : '待盘点'
     })
@@ -264,6 +279,86 @@ export const exportRequisitionsToExcel = async (
 
   const buffer = await workbook.xlsx.writeBuffer()
   downloadFile(buffer, filename)
+}
+
+export const exportTrendSummaryToExcel = async (
+  monthLabels: string[],
+  trendData: { newCountArr: number[]; newValueArr: number[]; reqCountArr: number[] },
+  options: {
+    trendFilter: 'all' | 'department' | 'category'
+    trendValue: string
+    departments: Department[]
+    categories: Category[]
+  }
+) => {
+  const workbook = new ExcelJS.Workbook()
+  const worksheet = workbook.addWorksheet('月度趋势汇总')
+
+  worksheet.columns = [
+    { header: '月份', key: 'month', width: 12 },
+    { header: '新增数量(项)', key: 'newCount', width: 15 },
+    { header: '新增价值(元)', key: 'newValue', width: 18 },
+    { header: '领用数量(项)', key: 'reqCount', width: 15 }
+  ]
+
+  worksheet.getRow(1).font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } }
+  worksheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } }
+  worksheet.getRow(1).alignment = { horizontal: 'center', vertical: 'middle' }
+
+  const filterLabel = options.trendFilter === 'department'
+    ? (options.trendValue === 'all' ? '全部部门' : options.departments.find(d => d.id === options.trendValue)?.name || '-')
+    : options.trendFilter === 'category'
+      ? (options.trendValue === 'all' ? '全部类别' : options.categories.find(c => c.id === options.trendValue)?.name || '-')
+      : '全部'
+
+  const infoRow = worksheet.addRow({ month: '筛选条件', newCount: filterLabel })
+  infoRow.getCell('newCount').font = { bold: true }
+
+  worksheet.addRow([])
+
+  const headerRow = worksheet.addRow(['月份', '新增数量(项)', '新增价值(元)', '领用数量(项)'])
+  headerRow.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } }
+  headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2563EB' } }
+  headerRow.alignment = { horizontal: 'center', vertical: 'middle' }
+
+  let totalNewCount = 0
+  let totalNewValue = 0
+  let totalReqCount = 0
+
+  monthLabels.forEach((month, index) => {
+    const newCount = trendData.newCountArr[index]
+    const newValue = trendData.newValueArr[index]
+    const reqCount = trendData.reqCountArr[index]
+    totalNewCount += newCount
+    totalNewValue += newValue
+    totalReqCount += reqCount
+
+    const row = worksheet.addRow({
+      month,
+      newCount,
+      newValue,
+      reqCount
+    })
+    row.alignment = { vertical: 'middle' }
+    row.getCell('newValue').alignment = { horizontal: 'right', vertical: 'middle' }
+    if (index % 2 === 0) {
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+    }
+  })
+
+  const totalRow = worksheet.addRow({
+    month: '合计',
+    newCount: totalNewCount,
+    newValue: totalNewValue,
+    reqCount: totalReqCount
+  })
+  totalRow.font = { bold: true }
+  totalRow.getCell('newValue').alignment = { horizontal: 'right' }
+
+  worksheet.getColumn('newValue').numFmt = '#,##0.00'
+
+  const buffer = await workbook.xlsx.writeBuffer()
+  downloadFile(buffer, `月度趋势汇总_${filterLabel}.xlsx`)
 }
 
 const downloadFile = (buffer: ArrayBuffer, filename: string) => {

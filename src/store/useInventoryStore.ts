@@ -6,6 +6,7 @@ import { mockInventoryTasks, mockInventoryItems } from '../data/mockData'
 import { getStorage, setStorage } from '../utils/storage'
 import { generateId } from '../utils/format'
 import { useAssetStore } from './useAssetStore'
+import { useTimelineStore } from './useTimelineStore'
 
 interface InventoryState {
   tasks: InventoryTask[]
@@ -13,12 +14,12 @@ interface InventoryState {
   initData: () => void
   createTask: (data: InventoryTaskFormData, createdBy: string) => InventoryTask
   startTask: (taskId: string) => void
-  completeTask: (taskId: string) => void
+  completeTask: (taskId: string, operatorId?: string, operatorName?: string) => boolean
   cancelTask: (taskId: string) => void
   getTaskById: (taskId: string) => InventoryTask | undefined
   getItemsByTaskId: (taskId: string) => InventoryItem[]
   getEnrichedItemsByTaskId: (taskId: string) => (InventoryItem & { asset?: Asset })[]
-  updateInventoryItem: (itemId: string, actualQuantity: number, differenceReason?: string) => void
+  updateInventoryItem: (itemId: string, actualQuantity: number, differenceReason?: string, operatorId?: string, operatorName?: string) => void
   getReportData: (taskId: string) => {
     totalItems: number
     checkedItems: number
@@ -29,6 +30,7 @@ interface InventoryState {
     deficitCount: number
     surplusItems: (InventoryItem & { asset?: Asset })[]
     deficitItems: (InventoryItem & { asset?: Asset })[]
+    pendingItemsList: (InventoryItem & { asset?: Asset })[]
     surplusAmount: number
     deficitAmount: number
   }
@@ -95,13 +97,38 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     setStorage('inventory_tasks', tasks)
   },
 
-  completeTask: (taskId) => {
+  completeTask: (taskId, operatorId, operatorName) => {
+    const taskItems = get().items.filter(i => i.taskId === taskId)
+    const hasPending = taskItems.some(i => i.status === 'PENDING')
+    if (hasPending) return false
+
     const now = new Date().toISOString()
     const tasks = get().tasks.map(t =>
       t.id === taskId ? { ...t, status: 'COMPLETED' as const, completedAt: now } : t
     )
     set({ tasks })
     setStorage('inventory_tasks', tasks)
+
+    if (operatorId && operatorName) {
+      const enrichedItems = get().getEnrichedItemsByTaskId(taskId)
+      enrichedItems.forEach(item => {
+        if (item.status === 'CHECKED' && item.actualQuantity !== undefined && item.actualQuantity !== item.bookQuantity) {
+          const diff = item.actualQuantity - item.bookQuantity
+          const diffText = diff > 0 ? `盘盈${diff}` : `盘亏${Math.abs(diff)}`
+          useTimelineStore.getState().addEvent({
+            assetId: item.assetId,
+            type: 'INVENTORY_DIFF',
+            operatorId,
+            operatorName,
+            time: now,
+            detail: `盘点差异：${diffText}（账面${item.bookQuantity}，实盘${item.actualQuantity}）${item.differenceReason ? '，原因：' + item.differenceReason : ''}`,
+            relatedId: taskId
+          })
+        }
+      })
+    }
+
+    return true
   },
 
   cancelTask: (taskId) => {
@@ -126,7 +153,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       }))
   },
 
-  updateInventoryItem: (itemId, actualQuantity, differenceReason) => {
+  updateInventoryItem: (itemId, actualQuantity, differenceReason, operatorId, operatorName) => {
     const items = get().items.map(i =>
       i.id === itemId
         ? {
@@ -144,6 +171,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
   getReportData: (taskId) => {
     const enrichedItems = get().getEnrichedItemsByTaskId(taskId)
     const checkedItems = enrichedItems.filter(i => i.status === 'CHECKED')
+    const pendingItemsList = enrichedItems.filter(i => i.status === 'PENDING')
     const surplusItems = checkedItems.filter(i => (i.actualQuantity || 0) > i.bookQuantity)
     const deficitItems = checkedItems.filter(i => (i.actualQuantity || 0) < i.bookQuantity)
 
@@ -159,13 +187,14 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     return {
       totalItems: enrichedItems.length,
       checkedItems: checkedItems.length,
-      pendingItems: enrichedItems.length - checkedItems.length,
+      pendingItems: pendingItemsList.length,
       totalBookQty: enrichedItems.reduce((sum, i) => sum + i.bookQuantity, 0),
       totalActualQty: checkedItems.reduce((sum, i) => sum + (i.actualQuantity || 0), 0),
       surplusCount: surplusItems.length,
       deficitCount: deficitItems.length,
       surplusItems,
       deficitItems,
+      pendingItemsList,
       surplusAmount,
       deficitAmount
     }
